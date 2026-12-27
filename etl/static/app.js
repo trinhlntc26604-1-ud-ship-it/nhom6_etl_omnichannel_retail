@@ -44,8 +44,8 @@ const FIELD_NAMES = [
   ["Đơn giá", "SKU Unit Original Price", "Giá gốc", "PRICE", "item.unit_price", "DGia", "unit_price"],
   ["Trạng thái", "Order Status", "Trạng thái đơn hàng", "", "status", "TThai", "status"],
 ];
-const TABLES = ["fact_orders", "fact_cogs", "fact_ads", "fact_fixed_cost", "fact_competitor_price", "dim_product", "dim_channel", "dim_date"];
-const VIEWS = { v_pnl_channel: "Lãi lỗ theo kênh", v_pnl_monthly: "Theo tháng", v_sales_daily: "Theo ngày", v_product_sales: "Sản phẩm", v_ads_performance: "Quảng cáo", v_price_comparison: "Giá đối thủ" };
+const TABLES = ["fact_orders", "fact_cogs", "fact_ads", "fact_fixed_cost", "fact_competitor_price", "dim_product", "dim_channel", "dim_date", "dim_partner"];
+const VIEWS = { v_pnl_channel: "Lãi lỗ theo kênh", v_pnl_monthly: "Theo tháng", v_sales_daily: "Theo ngày", v_product_sales: "Sản phẩm", v_ads_performance: "Quảng cáo", v_price_comparison: "Giá đối thủ", v_partner_sales: "Đối tác" };
 
 let state, playing = false, lastPlayed = 0, openName, files = [];
 const view = { recentId: null, filter: "all", tab: {} };
@@ -300,12 +300,14 @@ const external = (text, port, path = "") => el("a", { className: "button primary
 // ---------- Popup: kho dữ liệu ----------
 // Bảng fact ở hai bên, dimension ở giữa, để đường nối chỉ đi giữa hai cột cạnh nhau
 const ERD = [
-  ["Kho dữ liệu", [["fact_orders"], ["dim_product", "dim_date", "dim_channel"], ["fact_competitor_price", "fact_cogs", "fact_ads", "fact_fixed_cost"]]],
+  ["Kho dữ liệu", [["fact_orders"], ["dim_product", "dim_date", "dim_channel", "dim_partner"], ["fact_competitor_price", "fact_cogs", "fact_ads", "fact_fixed_cost"]]],
   ["Nhật ký ETL", [["etl_errors"], ["etl_runs"], ["etl_connectors"]]],
 ];
 
 async function warehouseView() {
-  const [tab, buttons] = tabs("warehouse", [["schema", "Sơ đồ quan hệ"], ["data", "Dữ liệu"]]), bar = el("div", { className: "bar" }, buttons);
+  const [tab, buttons] = tabs("warehouse", [["schema", "Sơ đồ quan hệ"], ["data", "Dữ liệu"], ["ask", "Hỏi kho dữ liệu"], ["trace", "Truy vết đơn"]]), bar = el("div", { className: "bar" }, buttons);
+  if (tab === "ask") return [bar, ...(await askView())];
+  if (tab === "trace") return [bar, ...(await traceView())];
   if (tab === "data") return [bar, ...browser(TABLES, TABLES.map(t => `${t} (${format(state.tables[t])})`), external("Mở Adminer", state.adminer_port), "table")];
   const schema = await api("/api/schema"), panel = el("aside", { className: "columns" });
   const order = ERD.flatMap(([, groups]) => groups.flat()).filter(name => schema.tables[name]);
@@ -371,6 +373,69 @@ async function warehouseView() {
   return [bar, el("div", { className: "schema" }, el("div", { className: "canvas" }, board,
     el("p", { className: "legend muted" }, el("i", { className: "pk", textContent: "PK" }), "khóa chính", el("i", { className: "fk", textContent: "FK" }), "khóa ngoại", el("i", { className: "line" }), "1-n", el("i", { className: "line dashed" }), "đối chiếu, không có khóa ngoại")), panel)];
 }
+// ---------- Hỏi kho dữ liệu: mỗi câu hỏi kinh doanh là một câu SQL chạy trên view ----------
+const ERROR_ACTIONS = { FIXED: "Đã sửa", REJECTED: "Loại", DEDUPLICATED: "Bỏ dòng trùng" };
+const isNumber = v => typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
+const show = (key, v) => isNumber(v) ? format(v, /\(%\)|ROAS/.test(key) ? (key === "ROAS" ? 2 : 1) : 0) : (ERRORS[v] || ERROR_ACTIONS[v] || v);
+
+function bars(rows, label, value) {
+  const max = Math.max(...rows.map(r => Math.abs(Number(r[value])))) || 1;
+  return el("div", { className: "bars" }, rows.map(r => {
+    const v = Number(r[value]);
+    return el("div", { className: "bar-row" }, el("span", { textContent: show(label, r[label]) }),
+      el("div", { className: "bar-track" }, el("i", { className: v < 0 ? "neg" : "", style: `width:${Math.max(2, 100 * Math.abs(v) / max)}%` })),
+      el("b", { textContent: show(value, r[value]) }));
+  }));
+}
+
+// Câu 1: cột chồng theo kênh, mỗi màu một kênh
+const PALETTE = ["#1f6fd0", "#e08a00", "#177245", "#8e44ad", "#b3261e"];
+function stacked(rows, label, total) {
+  const parts = Object.keys(rows[0]).filter(k => k !== label && k !== total), max = Math.max(...rows.map(r => Number(r[total]))) || 1;
+  const legend = el("p", { className: "legend-row" }, parts.map((k, i) => el("span", {}, el("i", { style: `background:${PALETTE[i % 5]}` }), k)));
+  return el("div", { className: "bars" }, legend, rows.map(r => el("div", { className: "bar-row" }, el("span", { textContent: r[label] }),
+    el("div", { className: "bar-track stack" }, parts.map((k, i) => el("i", { title: `${k}: ${format(r[k])}`, style: `width:${100 * Number(r[k]) / max}%;background:${PALETTE[i % 5]}` }))),
+    el("b", { textContent: format(r[total]) }))));
+}
+
+async function askView() {
+  const list = await api("/api/questions"), current = view.question ?? 0, box = el("div", { className: "answer" }, empty("Đang chạy truy vấn..."));
+  const menu = el("ol", { className: "questions" }, list.map(q => el("li", {}, el("button", {
+    textContent: q.question, aria: { pressed: q.id === current }, onclick: () => { view.question = q.id; draw(); } }))));
+  api(`/api/questions/${current}`).then(a => {
+    if (!a.rows.length) return box.replaceChildren(empty(NO_RUN));
+    const keys = Object.keys(a.rows[0]);
+    box.replaceChildren(el("h3", { textContent: a.question }),
+      el("p", { className: "muted", textContent: `Trả lời từ view ${a.view}. Biểu đồ: ${a.value} theo ${a.label}.` }),
+      a.value === "Tổng" ? stacked(a.rows, a.label, a.value) : bars(a.rows, a.label, a.value),
+      tableOf(keys, a.rows.map(r => keys.map(k => show(k, r[k])))),
+      el("details", { className: "sql" }, el("summary", { textContent: "Xem câu SQL" }), el("pre", { textContent: a.sql })));
+  }, error => box.replaceChildren(failure(error)));
+  return [el("div", { className: "ask" }, menu, box)];
+}
+
+// ---------- Truy vết một mã đơn về file nguồn ----------
+async function traceView() {
+  const id = view.traceId || "", data = await api(`/api/trace?order_id=${encodeURIComponent(id)}`);
+  const input = el("input", { value: id, placeholder: "Nhập mã đơn, ví dụ HD00016", aria: { label: "Mã đơn" } });
+  const go = value => { view.traceId = value.trim(); draw(); };
+  input.onkeydown = e => { if (e.key === "Enter") go(input.value); };
+  const examples = el("p", { className: "muted" }, "Thử nhanh: ", data.examples.map(e => el("button", { className: "chip",
+    textContent: `${e.record_id} (${ERRORS[e.error_type] || e.error_type})`, onclick: () => go(e.record_id) })));
+  const out = [el("div", { className: "bar" }, input, el("button", { className: "primary", textContent: "Truy vết", onclick: () => go(input.value) })), examples];
+  if (!id) return [...out, empty("Nhập một mã đơn để xem đơn đó đi từ file nguồn vào kho như thế nào.")];
+  const revenue = data.rows.reduce((n, r) => n + Number(r.revenue), 0);
+  out.push(el("p", { className: "trace-sum", textContent: data.rows.length
+    ? `${data.rows.length} dòng của đơn ${id} đang nằm trong fact_orders, được tính ${format(revenue)} đồng doanh thu.`
+    : `Không có dòng nào của đơn ${id} trong kho.` }));
+  if (data.rows.length) out.push(tableOf(["Kênh", "SKU", "Ngày", "Trạng thái", "SL", "Đơn giá", "Giảm", "Doanh thu", "Phí", "Hoa hồng", "Giá do ETL điền", "File nguồn"],
+    data.rows.map(r => [r.channel, r.sku, r.order_datetime, r.status, r.quantity, format(r.unit_price), format(r.discount), format(r.revenue), format(r.fee_total), format(r.commission), r.price_imputed ? tag(["fixed", "có"]) : "", r.source_file])));
+  out.push(el("h3", { textContent: "Lỗi ETL đã ghi cho mã này" }), data.errors.length
+    ? tableOf(["File", "Lỗi", "Xử lý", "SKU", "Giá trị gốc"], data.errors.map(e => [e.source_file, ERRORS[e.error_type] || e.error_type, tag(ACTIONS[e.action]), e.sku, e.detail]))
+    : empty("Không có lỗi nào."));
+  return out;
+}
+
 const biView = () => browser(Object.keys(VIEWS), Object.values(VIEWS), external("Mở dashboard", state.dashboard_port, "/dashboard/1#refresh=5"));
 
 function logView() {

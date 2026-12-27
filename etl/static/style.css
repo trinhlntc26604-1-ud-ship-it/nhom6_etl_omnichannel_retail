@@ -160,3 +160,29 @@ tr.click { cursor: pointer; } tr.click:hover { background: var(--accent-soft); }
 @media (max-width: 900px) { .schema { grid-template-columns: minmax(0, 1fr); } .columns { position: static; max-height: none; } }
 @media (max-width: 620px) { .pipeline { padding: 40px 8px 16px; } .pipeline .link { width: 24px; min-width: 24px; } .pipeline .node { width: 84px; } .pipeline .link span { display: none; } main, header { padding-left: 14px; padding-right: 14px; } form { grid-template-columns: 1fr; } .rules summary { flex-wrap: wrap; gap: 4px 10px; } .rules summary strong { flex: 1 0 60%; } .rules summary span { flex: 1 0 80%; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Hỏi kho dữ liệu, truy vết đơn */
+.ask { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+.questions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; counter-reset: q; }
+.questions button { width: 100%; text-align: left; font-size: 14px; display: flex; gap: 8px; }
+.questions li { counter-increment: q; }
+.questions button::before { content: counter(q); flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+.answer h3 { margin: 0; }
+.answer > p { margin: 2px 0 12px; font-size: 13px; }
+.bars { display: grid; gap: 6px; margin-bottom: 14px; }
+.bar-row { display: grid; grid-template-columns: minmax(90px, 200px) 1fr 110px; gap: 10px; align-items: center; font-size: 13px; }
+.bar-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.bar-track { background: var(--bg); border-radius: 6px; height: 14px; overflow: hidden; }
+.bar-track i { display: block; height: 100%; background: var(--accent); border-radius: 6px; transition: width .4s; }
+.bar-track i.neg { background: var(--bad); }
+.sql { margin-top: 12px; }
+.sql summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.sql pre { background: #1c2430; color: #e8edf3; padding: 12px 14px; border-radius: 10px; overflow: auto; font-size: 12.5px; }
+.chip { padding: 3px 10px; font-size: 13px; margin: 2px 4px 2px 0; border-radius: 999px; }
+.trace-sum { font-weight: 600; }
+@media (max-width: 800px) { .ask { grid-template-columns: 1fr; } }
+.bar-track.stack { display: flex; height: 22px; }
+.bar-track.stack i { border-radius: 0; }
+.legend-row { display: flex; gap: 14px; flex-wrap: wrap; margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+.legend-row i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
